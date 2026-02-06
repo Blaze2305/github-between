@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ const (
 
 // AppConfig represents a single GitHub App configuration.
 type AppConfig struct {
+	Name           string `json:"name"`
 	ClientID       string `json:"client_id"`
 	InstallationID int64  `json:"installation_id"`
 	PrivateKey     string `json:"private_key"`
@@ -52,6 +54,10 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to parse config file: %w", err)
 	}
 
+	if err := cfg.decodePrivateKeys(); err != nil {
+		return nil, err
+	}
+
 	if err := cfg.applyDefaults(); err != nil {
 		return nil, err
 	}
@@ -61,6 +67,21 @@ func Load(path string) (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// decodePrivateKeys decodes base64-encoded private keys for all apps.
+func (c *Config) decodePrivateKeys() error {
+	for i := range c.Apps {
+		if c.Apps[i].PrivateKey == "" {
+			continue
+		}
+		decoded, err := base64.StdEncoding.DecodeString(c.Apps[i].PrivateKey)
+		if err != nil {
+			return fmt.Errorf("app[%d]: failed to decode private_key: %w", i, err)
+		}
+		c.Apps[i].PrivateKey = string(decoded)
+	}
+	return nil
 }
 
 // applyDefaults sets default values for optional configuration fields.
@@ -87,11 +108,14 @@ func (c *Config) validate() error {
 	}
 
 	for i, app := range c.Apps {
+		if app.Name == "" {
+			return fmt.Errorf("app[%d]: name is required", i)
+		}
 		if app.ClientID == "" {
-			return fmt.Errorf("app[%d]: client_id is required", i)
+			return fmt.Errorf("app[%d] %q: client_id is required", i, app.Name)
 		}
 		if app.InstallationID == 0 {
-			return fmt.Errorf("app[%d]: installation_id is required", i)
+			return fmt.Errorf("app[%d] %q: installation_id is required", i, app.Name)
 		}
 	}
 

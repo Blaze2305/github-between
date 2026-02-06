@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,9 @@ func TestLoad_ValidConfig(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.json")
 
+	privateKey := "-----BEGIN RSA PRIVATE KEY-----\ntest\n-----END RSA PRIVATE KEY-----"
+	encodedKey := base64.StdEncoding.EncodeToString([]byte(privateKey))
+
 	configContent := `{
 		"listen_addr": ":9090",
 		"github_api_base": "https://api.github.com",
@@ -19,9 +23,10 @@ func TestLoad_ValidConfig(t *testing.T) {
 		},
 		"apps": [
 			{
+				"name": "test-app",
 				"client_id": "Iv1.test123",
 				"installation_id": 12345,
-				"private_key": "-----BEGIN RSA PRIVATE KEY-----\ntest\n-----END RSA PRIVATE KEY-----"
+				"private_key": "` + encodedKey + `"
 			}
 		]
 	}`
@@ -51,12 +56,20 @@ func TestLoad_ValidConfig(t *testing.T) {
 		t.Fatalf("len(Apps) = %v, want 1", len(cfg.Apps))
 	}
 
+	if cfg.Apps[0].Name != "test-app" {
+		t.Errorf("Apps[0].Name = %v, want test-app", cfg.Apps[0].Name)
+	}
+
 	if cfg.Apps[0].ClientID != "Iv1.test123" {
 		t.Errorf("Apps[0].ClientID = %v, want Iv1.test123", cfg.Apps[0].ClientID)
 	}
 
 	if cfg.Apps[0].InstallationID != 12345 {
 		t.Errorf("Apps[0].InstallationID = %v, want 12345", cfg.Apps[0].InstallationID)
+	}
+
+	if cfg.Apps[0].PrivateKey != privateKey {
+		t.Errorf("Apps[0].PrivateKey = %v, want %v", cfg.Apps[0].PrivateKey, privateKey)
 	}
 }
 
@@ -65,12 +78,15 @@ func TestLoad_Defaults(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.json")
 
 	// Minimal config - should apply defaults
+	encodedKey := base64.StdEncoding.EncodeToString([]byte("test-key"))
+
 	configContent := `{
 		"apps": [
 			{
+				"name": "default-app",
 				"client_id": "Iv1.test123",
 				"installation_id": 12345,
-				"private_key": "-----BEGIN RSA PRIVATE KEY-----\ntest\n-----END RSA PRIVATE KEY-----"
+				"private_key": "` + encodedKey + `"
 			}
 		]
 	}`
@@ -140,15 +156,44 @@ func TestLoad_NoApps(t *testing.T) {
 	}
 }
 
-func TestLoad_MissingClientID(t *testing.T) {
+func TestLoad_MissingName(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.json")
+
+	encodedKey := base64.StdEncoding.EncodeToString([]byte("test"))
 
 	configContent := `{
 		"apps": [
 			{
+				"client_id": "Iv1.test123",
 				"installation_id": 12345,
-				"private_key": "test"
+				"private_key": "` + encodedKey + `"
+			}
+		]
+	}`
+
+	if err := os.WriteFile(configPath, []byte(configContent), 0644); err != nil {
+		t.Fatalf("Failed to write config file: %v", err)
+	}
+
+	_, err := Load(configPath)
+	if err == nil {
+		t.Error("Load() expected error for missing name")
+	}
+}
+
+func TestLoad_MissingClientID(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "config.json")
+
+	encodedKey := base64.StdEncoding.EncodeToString([]byte("test"))
+
+	configContent := `{
+		"apps": [
+			{
+				"name": "incomplete-app",
+				"installation_id": 12345,
+				"private_key": "` + encodedKey + `"
 			}
 		]
 	}`
@@ -167,11 +212,14 @@ func TestLoad_MissingInstallationID(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.json")
 
+	encodedKey := base64.StdEncoding.EncodeToString([]byte("test"))
+
 	configContent := `{
 		"apps": [
 			{
+				"name": "incomplete-app",
 				"client_id": "Iv1.test123",
-				"private_key": "test"
+				"private_key": "` + encodedKey + `"
 			}
 		]
 	}`
@@ -190,15 +238,18 @@ func TestLoad_InvalidStoreType(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.json")
 
+	encodedKey := base64.StdEncoding.EncodeToString([]byte("test"))
+
 	configContent := `{
 		"store": {
 			"type": "invalid"
 		},
 		"apps": [
 			{
+				"name": "test-app",
 				"client_id": "Iv1.test123",
 				"installation_id": 12345,
-				"private_key": "test"
+				"private_key": "` + encodedKey + `"
 			}
 		]
 	}`
@@ -217,15 +268,18 @@ func TestLoad_RedisMissingAddr(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.json")
 
+	encodedKey := base64.StdEncoding.EncodeToString([]byte("test"))
+
 	configContent := `{
 		"store": {
 			"type": "redis"
 		},
 		"apps": [
 			{
+				"name": "test-app",
 				"client_id": "Iv1.test123",
 				"installation_id": 12345,
-				"private_key": "test"
+				"private_key": "` + encodedKey + `"
 			}
 		]
 	}`

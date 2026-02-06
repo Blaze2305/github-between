@@ -2,13 +2,14 @@
   "listen_addr": ":8080",
   "github_api_base": "https://api.github.com",
   "store": {
-    "type": "memory"
+    "type": "in-memeory"
   },
   "apps": [
     {
+      "name": "my-github-app",
       "client_id": "Iv1.your_client_id_here",
       "installation_id": 12345678,
-      "private_key_file": "/path/to/your/private-key.pem"
+      "private_key": "BASE64_ENCODED_PRIVATE_KEY_HERE"
     }
   ]
 }
