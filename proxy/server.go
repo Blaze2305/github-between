@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/blaze2305/github_proxy/selector"
 	"github.com/blaze2305/github_proxy/store"
@@ -93,12 +94,13 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 // handleProxy handles the proxy requests.
 func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	ctx := r.Context()
 
 	// Select the least-used app
 	app, err := s.selector.SelectApp(ctx)
 	if err != nil {
-		log.Printf("Failed to select app: %v", err)
+		log.Printf("[REQUEST] %s %s - error selecting app: %v", r.Method, r.URL.Path, err)
 		http.Error(w, "failed to select app", http.StatusServiceUnavailable)
 		return
 	}
@@ -111,7 +113,7 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	// Create the proxy request
 	proxyReq, err := http.NewRequestWithContext(ctx, r.Method, targetURL.String(), r.Body)
 	if err != nil {
-		log.Printf("Failed to create proxy request: %v", err)
+		log.Printf("[REQUEST] %s %s - app=%q - error creating request: %v", r.Method, r.URL.Path, app.Name, err)
 		http.Error(w, "failed to create request", http.StatusInternalServerError)
 		return
 	}
@@ -122,7 +124,7 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if strings.EqualFold(key, "Host") {
-	continue
+			continue
 		}
 		for _, value := range values {
 			proxyReq.Header.Add(key, value)
@@ -136,7 +138,7 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	// because it's configured with the oauth2 token source
 	resp, err := app.HTTPClient.Do(proxyReq)
 	if err != nil {
-		log.Printf("Failed to proxy request: %v", err)
+		log.Printf("[REQUEST] %s %s - app=%q - error proxying: %v", r.Method, r.URL.Path, app.Name, err)
 		http.Error(w, "failed to proxy request", http.StatusBadGateway)
 		return
 	}
@@ -145,7 +147,7 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	// Parse and update rate limit information
 	rateLimitInfo := store.ParseRateLimitHeaders(resp.Header)
 	if err := s.selector.UpdateRateLimit(ctx, app.ClientID, rateLimitInfo); err != nil {
-		log.Printf("Failed to update rate limit for %s: %v", app.ClientID, err)
+		log.Printf("[REQUEST] %s %s - app=%q - error updating rate limit: %v", r.Method, r.URL.Path, app.Name, err)
 		// Don't fail the request, just log the error
 	}
 
@@ -161,4 +163,9 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 
 	// Copy response body
 	io.Copy(w, resp.Body)
+
+	// Log the completed request
+	duration := time.Since(start)
+	log.Printf("[REQUEST] %s %s - app=%q status=%d duration=%s remaining=%d",
+		r.Method, r.URL.Path, app.Name, resp.StatusCode, duration.Round(time.Millisecond), rateLimitInfo.Remaining)
 }

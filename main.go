@@ -51,6 +51,13 @@ func run(configPath string) error {
 	}
 	defer sel.Close()
 
+	// Fetch initial rate limits for all apps
+	log.Println("Fetching initial rate limits...")
+	if err := sel.FetchInitialRateLimits(ctx, cfg.GitHubAPIBase); err != nil {
+		return fmt.Errorf("failed to fetch initial rate limits: %w", err)
+	}
+	log.Println("Initial rate limits fetched successfully")
+
 	// Create proxy server
 	srv, err := proxy.NewServer(proxy.Config{
 		ListenAddr:    cfg.ListenAddr,
@@ -84,9 +91,9 @@ func run(configPath string) error {
 
 func createStore(cfg config.StoreConfig) (store.Store, error) {
 	switch cfg.Type {
-	case "memory":
+	case config.InMemoryStore:
 		return store.NewMemoryStore(), nil
-	case "redis":
+	case config.RedisStore:
 		return store.NewRedisStore(store.RedisConfig{
 			Addr:     cfg.RedisAddr,
 			Password: cfg.RedisPass,

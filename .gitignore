@@ -2,3 +2,4 @@
 github-proxy
 bin/
 config.json
+scripts/loadtest_results*

@@ -129,6 +129,38 @@ func (s *AppSelector) GetApp(clientID string) (*AppEntry, bool) {
 	return entry, ok
 }
 
+// FetchInitialRateLimits fetches rate limit info for all apps by making a /rate_limit request.
+// This populates initial rate limit data on startup.
+func (s *AppSelector) FetchInitialRateLimits(ctx context.Context, githubAPIBase string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	for clientID, entry := range s.apps {
+		url := githubAPIBase + "/rate_limit"
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return fmt.Errorf("failed to create request for app %q: %w", entry.Name, err)
+		}
+
+		resp, err := entry.HTTPClient.Do(req)
+		if err != nil {
+			return fmt.Errorf("failed to fetch rate limit for app %q: %w", entry.Name, err)
+		}
+		resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("rate limit request failed for app %q: status %d", entry.Name, resp.StatusCode)
+		}
+
+		rateLimitInfo := store.ParseRateLimitHeaders(resp.Header)
+		if err := s.store.UpdateRateLimit(ctx, clientID, rateLimitInfo); err != nil {
+			return fmt.Errorf("failed to update rate limit for app %q: %w", entry.Name, err)
+		}
+	}
+
+	return nil
+}
+
 // Close closes the underlying store.
 func (s *AppSelector) Close() error {
 	return s.store.Close()

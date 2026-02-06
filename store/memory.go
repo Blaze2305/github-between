@@ -78,13 +78,6 @@ func (m *MemoryStore) IncrementUsage(ctx context.Context, clientID string) (int6
 	data := value.(*appData)
 	newCount := data.usageCount.Add(1)
 
-	// Update heap position
-	m.heapMu.Lock()
-	if data.heapIndex >= 0 {
-		heap.Fix(m.heap, data.heapIndex)
-	}
-	m.heapMu.Unlock()
-
 	return newCount, nil
 }
 
@@ -97,6 +90,14 @@ func (m *MemoryStore) UpdateRateLimit(ctx context.Context, clientID string, info
 
 	data := value.(*appData)
 	data.rateLimit.Store(&info)
+
+	// Update heap position since rate limit Used is the selection criteria
+	m.heapMu.Lock()
+	if data.heapIndex >= 0 {
+		heap.Fix(m.heap, data.heapIndex)
+	}
+	m.heapMu.Unlock()
+
 	return nil
 }
 

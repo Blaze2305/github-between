@@ -27,7 +27,7 @@ except ImportError:
 # Read-only GitHub API endpoints to test
 READ_ONLY_ENDPOINTS = [
     "/repos/blaze2305/partial-json-parser/commits",
-    "/repos/blaze2305/partial-jsonparser/tags",
+    "/repositories",
     "/users/blaze2305/repos",
     "/repos/blaze2305/partial-json-parser/activity",
 ]
