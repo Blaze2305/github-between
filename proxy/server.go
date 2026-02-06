@@ -9,11 +9,14 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/blaze2305/github_proxy/metrics"
 	"github.com/blaze2305/github_proxy/selector"
 	"github.com/blaze2305/github_proxy/store"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 // Server is the HTTP proxy server.
@@ -46,6 +49,7 @@ func NewServer(cfg Config) (*Server, error) {
 	mux.HandleFunc("/_health", s.handleHealth)
 	mux.HandleFunc("/_stats", s.handleStats)
 	mux.HandleFunc("/_refresh", s.handleRefresh)
+	mux.Handle("/_metrics", promhttp.Handler())
 	mux.HandleFunc("/", s.handleProxy)
 
 	s.httpServer = &http.Server{
@@ -140,6 +144,7 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	app, err := s.selector.SelectApp(ctx)
 	if err != nil {
 		log.Printf("[REQUEST] %s %s - error selecting app: %v", r.Method, r.URL.Path, err)
+		metrics.RequestsTotal.WithLabelValues(r.Method, "503", "").Inc()
 		http.Error(w, "failed to select app", http.StatusServiceUnavailable)
 		return
 	}
@@ -153,6 +158,7 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	proxyReq, err := http.NewRequestWithContext(ctx, r.Method, targetURL.String(), r.Body)
 	if err != nil {
 		log.Printf("[REQUEST] %s %s - app=%q - error creating request: %v", r.Method, r.URL.Path, app.Name, err)
+		metrics.RequestsTotal.WithLabelValues(r.Method, "500", app.Name).Inc()
 		http.Error(w, "failed to create request", http.StatusInternalServerError)
 		return
 	}
@@ -178,6 +184,7 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	resp, err := app.HTTPClient.Do(proxyReq)
 	if err != nil {
 		log.Printf("[REQUEST] %s %s - app=%q - error proxying: %v", r.Method, r.URL.Path, app.Name, err)
+		metrics.RequestsTotal.WithLabelValues(r.Method, "502", app.Name).Inc()
 		http.Error(w, "failed to proxy request", http.StatusBadGateway)
 		return
 	}
@@ -189,6 +196,9 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[REQUEST] %s %s - app=%q - error updating rate limit: %v", r.Method, r.URL.Path, app.Name, err)
 		// Don't fail the request, just log the error
 	}
+
+	// Update rate limit metrics
+	metrics.UpdateRateLimitMetrics(app.Name, rateLimitInfo.Limit, rateLimitInfo.Remaining, rateLimitInfo.Used)
 
 	// Copy response headers
 	for key, values := range resp.Header {
@@ -203,8 +213,13 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	// Copy response body
 	io.Copy(w, resp.Body)
 
-	// Log the completed request
+	// Record metrics
 	duration := time.Since(start)
+	statusCode := strconv.Itoa(resp.StatusCode)
+	metrics.RequestsTotal.WithLabelValues(r.Method, statusCode, app.Name).Inc()
+	metrics.RequestDuration.WithLabelValues(r.Method, app.Name).Observe(duration.Seconds())
+
+	// Log the completed request
 	log.Printf("[REQUEST] %s %s - app=%q status=%d duration=%s remaining=%d",
 		r.Method, r.URL.Path, app.Name, resp.StatusCode, duration.Round(time.Millisecond), rateLimitInfo.Remaining)
 }
