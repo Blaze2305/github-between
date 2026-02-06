@@ -3,16 +3,21 @@ package selector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/blaze2305/github_proxy/config"
+	"github.com/blaze2305/github_proxy/metrics"
 	"github.com/blaze2305/github_proxy/store"
 	"github.com/jferrl/go-githubauth"
 	"golang.org/x/oauth2"
 )
+
+// ErrAllAppsExhausted is returned when all apps have hit their rate limit.
+var ErrAllAppsExhausted = errors.New("all apps are rate limit exhausted")
 
 // sharedTransport is a connection-pooled transport shared across all app clients.
 var sharedTransport = &http.Transport{
@@ -29,6 +34,7 @@ type AppSelector struct {
 	store           store.Store
 	apps            map[string]*AppEntry
 	circuitBreakers map[string]*CircuitBreaker
+	exhaustedUntil  map[string]time.Time // tracks when rate-limited apps can be used again
 	cbConfig        CircuitBreakerConfig
 	mu              sync.RWMutex
 }
@@ -48,6 +54,7 @@ func New(ctx context.Context, s store.Store, apps []config.AppConfig, cbConfig C
 		store:           s,
 		apps:            make(map[string]*AppEntry),
 		circuitBreakers: make(map[string]*CircuitBreaker),
+		exhaustedUntil:  make(map[string]time.Time),
 		cbConfig:        cbConfig,
 	}
 
@@ -158,6 +165,139 @@ func (s *AppSelector) IsCircuitOpen(clientID string) bool {
 		return false
 	}
 	return !cb.CanExecute()
+}
+
+// MarkExhausted marks an app as rate limit exhausted until the given reset time.
+func (s *AppSelector) MarkExhausted(clientID string, resetAt time.Time) {
+	s.mu.Lock()
+	s.exhaustedUntil[clientID] = resetAt
+	s.mu.Unlock()
+
+	// Update metrics
+	if entry, ok := s.apps[clientID]; ok {
+		metrics.AppExhausted.WithLabelValues(entry.Name).Set(1)
+	}
+}
+
+// IsExhausted returns true if the app is currently rate limit exhausted.
+func (s *AppSelector) IsExhausted(clientID string) bool {
+	s.mu.RLock()
+	resetAt, ok := s.exhaustedUntil[clientID]
+	s.mu.RUnlock()
+
+	if !ok {
+		return false
+	}
+
+	exhausted := time.Now().Before(resetAt)
+
+	// Clear exhausted status and update metrics if recovered
+	if !exhausted {
+		s.mu.Lock()
+		delete(s.exhaustedUntil, clientID)
+		s.mu.Unlock()
+
+		if entry, ok := s.apps[clientID]; ok {
+			metrics.AppExhausted.WithLabelValues(entry.Name).Set(0)
+		}
+	}
+
+	return exhausted
+}
+
+// GetEarliestResetTime returns the earliest reset time among all exhausted apps.
+func (s *AppSelector) GetEarliestResetTime() time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var earliest time.Time
+	for _, resetAt := range s.exhaustedUntil {
+		if earliest.IsZero() || resetAt.Before(earliest) {
+			earliest = resetAt
+		}
+	}
+	return earliest
+}
+
+// AppCount returns the number of registered apps.
+func (s *AppSelector) AppCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.apps)
+}
+
+// SelectAppExcluding selects the least-used app, excluding the given client IDs.
+// This is used to retry with a different app after rate limit.
+func (s *AppSelector) SelectAppExcluding(ctx context.Context, excludeClientIDs ...string) (*AppEntry, error) {
+	// Build exclude set
+	excludeSet := make(map[string]bool)
+	for _, id := range excludeClientIDs {
+		excludeSet[id] = true
+	}
+
+	// Get all stats to find least used
+	allStats, err := s.store.GetAllStats(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get stats: %w", err)
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	// Find the least-used available app
+	var bestEntry *AppEntry
+	bestUsed := -1
+
+	for _, stat := range allStats {
+		clientID := stat.ClientID
+
+		// Skip excluded apps
+		if excludeSet[clientID] {
+			continue
+		}
+
+		// Skip unavailable apps (exhausted or circuit open)
+		if s.isAppUnavailable(clientID) {
+			continue
+		}
+
+		entry, ok := s.apps[clientID]
+		if !ok {
+			continue
+		}
+
+		// Select app with lowest rate_limit.used
+		if bestEntry == nil || stat.RateLimit.Used < bestUsed {
+			bestEntry = entry
+			bestUsed = stat.RateLimit.Used
+		}
+	}
+
+	if bestEntry == nil {
+		return nil, ErrAllAppsExhausted
+	}
+
+	return bestEntry, nil
+}
+
+// isAppUnavailable checks if app is unavailable (exhausted or circuit open).
+// Must be called with mu held.
+func (s *AppSelector) isAppUnavailable(clientID string) bool {
+	// Check exhausted
+	if resetAt, ok := s.exhaustedUntil[clientID]; ok {
+		if time.Now().Before(resetAt) {
+			return true
+		}
+	}
+
+	// Check circuit breaker
+	if cb, ok := s.circuitBreakers[clientID]; ok {
+		if !cb.CanExecute() {
+			return true
+		}
+	}
+
+	return false
 }
 
 // GetAllStats returns usage statistics for all apps.

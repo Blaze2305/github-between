@@ -135,18 +135,23 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(response)
 }
 
-// handleProxy handles the proxy requests.
+// handleProxy handles the proxy requests with retry logic for rate limits.
 func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	ctx := r.Context()
 
-	// Select the least-used app
-	app, err := s.selector.SelectApp(ctx)
-	if err != nil {
-		log.Printf("[REQUEST] %s %s - error selecting app: %v", r.Method, r.URL.Path, err)
-		metrics.RequestsTotal.WithLabelValues(r.Method, "503", "").Inc()
-		http.Error(w, "failed to select app", http.StatusServiceUnavailable)
-		return
+	// Buffer request body for potential retries
+	var bodyBytes []byte
+	if r.Body != nil {
+		var err error
+		bodyBytes, err = io.ReadAll(r.Body)
+		if err != nil {
+			log.Printf("[REQUEST] %s %s - error reading body: %v", r.Method, r.URL.Path, err)
+			metrics.RequestsTotal.WithLabelValues(r.Method, "500", "").Inc()
+			http.Error(w, "failed to read request body", http.StatusInternalServerError)
+			return
+		}
+		r.Body.Close()
 	}
 
 	// Build the target URL
@@ -154,80 +159,138 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	targetURL.Path = r.URL.Path
 	targetURL.RawQuery = r.URL.RawQuery
 
-	// Create the proxy request
-	proxyReq, err := http.NewRequestWithContext(ctx, r.Method, targetURL.String(), r.Body)
-	if err != nil {
-		log.Printf("[REQUEST] %s %s - app=%q - error creating request: %v", r.Method, r.URL.Path, app.Name, err)
-		metrics.RequestsTotal.WithLabelValues(r.Method, "500", app.Name).Inc()
-		http.Error(w, "failed to create request", http.StatusInternalServerError)
-		return
-	}
-
-	// Copy headers from original request (except Authorization and Host)
+	// Copy headers (will reuse for retries)
+	headers := make(http.Header)
 	for key, values := range r.Header {
-		if strings.EqualFold(key, "Authorization") {
+		if strings.EqualFold(key, "Authorization") || strings.EqualFold(key, "Host") {
 			continue
 		}
-		if strings.EqualFold(key, "Host") {
-			continue
-		}
-		for _, value := range values {
-			proxyReq.Header.Add(key, value)
-		}
+		headers[key] = values
 	}
 
-	// Set the host header
-	proxyReq.Host = s.githubAPIBase.Host
+	// Retry loop
+	maxAttempts := s.selector.AppCount()
+	var excludedApps []string
+	var lastApp *selector.AppEntry
+	var lastResp *http.Response
+	var lastRateLimitInfo store.RateLimitInfo
 
-	// The app's HTTP client will automatically add the Authorization header
-	// because it's configured with the oauth2 token source
-	resp, err := app.HTTPClient.Do(proxyReq)
-	if err != nil {
-		log.Printf("[REQUEST] %s %s - app=%q - error proxying: %v", r.Method, r.URL.Path, app.Name, err)
-		s.selector.RecordFailure(app.ClientID)
-		metrics.RequestsTotal.WithLabelValues(r.Method, "502", app.Name).Inc()
-		http.Error(w, "failed to proxy request", http.StatusBadGateway)
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		// Select app (excluding previously tried apps on retry)
+		var app *selector.AppEntry
+		var err error
+
+		if attempt == 0 {
+			app, err = s.selector.SelectApp(ctx)
+		} else {
+			app, err = s.selector.SelectAppExcluding(ctx, excludedApps...)
+		}
+
+		if err != nil {
+			if err == selector.ErrAllAppsExhausted {
+				resetTime := s.selector.GetEarliestResetTime()
+				retryAfter := int(time.Until(resetTime).Seconds())
+				if retryAfter < 1 {
+					retryAfter = 60 // default to 60 seconds
+				}
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				log.Printf("[REQUEST] %s %s - all apps exhausted, retry after %ds", r.Method, r.URL.Path, retryAfter)
+				metrics.RequestsTotal.WithLabelValues(r.Method, "503", "").Inc()
+				http.Error(w, fmt.Sprintf("all apps rate limited, retry after %d seconds", retryAfter), http.StatusServiceUnavailable)
+			} else {
+				log.Printf("[REQUEST] %s %s - error selecting app: %v", r.Method, r.URL.Path, err)
+				metrics.RequestsTotal.WithLabelValues(r.Method, "503", "").Inc()
+				http.Error(w, "service temporarily unavailable", http.StatusServiceUnavailable)
+			}
+			return
+		}
+
+		lastApp = app
+		excludedApps = append(excludedApps, app.ClientID)
+
+		// Create proxy request with buffered body
+		var bodyReader io.Reader
+		if len(bodyBytes) > 0 {
+			bodyReader = strings.NewReader(string(bodyBytes))
+		}
+
+		proxyReq, err := http.NewRequestWithContext(ctx, r.Method, targetURL.String(), bodyReader)
+		if err != nil {
+			log.Printf("[REQUEST] %s %s - app=%q - error creating request: %v", r.Method, r.URL.Path, app.Name, err)
+			metrics.RequestsTotal.WithLabelValues(r.Method, "500", app.Name).Inc()
+			http.Error(w, "failed to create request", http.StatusInternalServerError)
+			return
+		}
+
+		// Set headers
+		proxyReq.Header = headers.Clone()
+		proxyReq.Host = s.githubAPIBase.Host
+
+		// Execute request
+		resp, err := app.HTTPClient.Do(proxyReq)
+		if err != nil {
+			log.Printf("[REQUEST] %s %s - app=%q attempt=%d - error proxying: %v", r.Method, r.URL.Path, app.Name, attempt+1, err)
+			s.selector.RecordFailure(app.ClientID)
+			continue // retry with another app
+		}
+
+		// Parse rate limit info
+		rateLimitInfo := store.ParseRateLimitHeaders(resp.Header)
+		if updateErr := s.selector.UpdateRateLimit(ctx, app.ClientID, rateLimitInfo); updateErr != nil {
+			log.Printf("[REQUEST] %s %s - app=%q - error updating rate limit: %v", r.Method, r.URL.Path, app.Name, updateErr)
+		}
+		metrics.UpdateRateLimitMetrics(app.Name, rateLimitInfo.Limit, rateLimitInfo.Remaining, rateLimitInfo.Used)
+
+		// Handle rate limit (429) - mark exhausted and retry
+		if resp.StatusCode == http.StatusTooManyRequests {
+			log.Printf("[REQUEST] %s %s - app=%q attempt=%d - rate limited, retrying with another app", r.Method, r.URL.Path, app.Name, attempt+1)
+			s.selector.MarkExhausted(app.ClientID, rateLimitInfo.ResetAt)
+			resp.Body.Close()
+			continue // retry with another app
+		}
+
+		// Handle server errors (5xx) - record failure and retry
+		if resp.StatusCode >= 500 {
+			log.Printf("[REQUEST] %s %s - app=%q attempt=%d - server error %d, retrying", r.Method, r.URL.Path, app.Name, attempt+1, resp.StatusCode)
+			s.selector.RecordFailure(app.ClientID)
+			resp.Body.Close()
+			continue // retry with another app
+		}
+
+		// Success - record and return response
+		s.selector.RecordSuccess(app.ClientID)
+		lastResp = resp
+		lastRateLimitInfo = rateLimitInfo
+		break
+	}
+
+	// If no successful response after all attempts
+	if lastResp == nil {
+		log.Printf("[REQUEST] %s %s - all attempts failed", r.Method, r.URL.Path)
+		metrics.RequestsTotal.WithLabelValues(r.Method, "502", "").Inc()
+		http.Error(w, "all proxy attempts failed", http.StatusBadGateway)
 		return
 	}
-	defer resp.Body.Close()
-
-	// Parse and update rate limit information
-	rateLimitInfo := store.ParseRateLimitHeaders(resp.Header)
-	if err := s.selector.UpdateRateLimit(ctx, app.ClientID, rateLimitInfo); err != nil {
-		log.Printf("[REQUEST] %s %s - app=%q - error updating rate limit: %v", r.Method, r.URL.Path, app.Name, err)
-		// Don't fail the request, just log the error
-	}
-
-	// Record circuit breaker outcome based on response status
-	if resp.StatusCode >= 500 {
-		s.selector.RecordFailure(app.ClientID)
-	} else {
-		s.selector.RecordSuccess(app.ClientID)
-	}
-
-	// Update rate limit metrics
-	metrics.UpdateRateLimitMetrics(app.Name, rateLimitInfo.Limit, rateLimitInfo.Remaining, rateLimitInfo.Used)
+	defer lastResp.Body.Close()
 
 	// Copy response headers
-	for key, values := range resp.Header {
+	for key, values := range lastResp.Header {
 		for _, value := range values {
 			w.Header().Add(key, value)
 		}
 	}
 
-	// Write status code
-	w.WriteHeader(resp.StatusCode)
-
-	// Copy response body
-	io.Copy(w, resp.Body)
+	// Write status code and body
+	w.WriteHeader(lastResp.StatusCode)
+	io.Copy(w, lastResp.Body)
 
 	// Record metrics
 	duration := time.Since(start)
-	statusCode := strconv.Itoa(resp.StatusCode)
-	metrics.RequestsTotal.WithLabelValues(r.Method, statusCode, app.Name).Inc()
-	metrics.RequestDuration.WithLabelValues(r.Method, app.Name).Observe(duration.Seconds())
+	statusCode := strconv.Itoa(lastResp.StatusCode)
+	metrics.RequestsTotal.WithLabelValues(r.Method, statusCode, lastApp.Name).Inc()
+	metrics.RequestDuration.WithLabelValues(r.Method, lastApp.Name).Observe(duration.Seconds())
 
 	// Log the completed request
 	log.Printf("[REQUEST] %s %s - app=%q status=%d duration=%s remaining=%d",
-		r.Method, r.URL.Path, app.Name, resp.StatusCode, duration.Round(time.Millisecond), rateLimitInfo.Remaining)
+		r.Method, r.URL.Path, lastApp.Name, lastResp.StatusCode, duration.Round(time.Millisecond), lastRateLimitInfo.Remaining)
 }
