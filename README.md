@@ -160,10 +160,48 @@ python loadtest.py  http://localhost:8080 -n 10000 -w 100
 make 10000 request using 100 workers to the proxy and then shows + saves the results.
 
 
-### Load test results
+### Load test results - Without cache
 
 I created 3 github apps ( `Pranav test app 1`,`Pranav test app 2` & `Pranav test app 3`) , and installed it for
 blaze2305 (me) for all my 83 ( as of 6/2/2026 ) repositories.
+
+#### Config
+
+```json
+{
+  "listen_addr": ":8080",
+  "github_api_base": "https://api.github.com",
+  "store": {
+    "type": "redis",
+    "redis_addr": "redis:6379",
+    "redis_pass": "",
+    "redis_db": 0,
+    "redis_prefix": "ghproxy"
+  },
+  "cache": {
+    "enabled": false,
+    "type": "redis",
+    "ttl_seconds": 60,
+    "redis_addr": "redis:6379",
+    "redis_pass": "",
+    "redis_db": 1
+  },
+  "apps": [
+    {
+      "name": "pranav-test-app-1",
+      ...
+    },
+    {
+      "name": "pranav-test-app-2",
+      ...
+    },
+    {
+      "name": "pranav-test-app-3",
+      ...
+    }
+  ]
+}
+```
 
 #### Initial stats
 

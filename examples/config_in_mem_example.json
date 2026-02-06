@@ -4,6 +4,12 @@
   "store": {
     "type": "in-memeory"
   },
+  "cache": {
+    "enabled": true,
+    "type": "memory",
+    "ttl_seconds": 60,
+    "max_items": 10000
+  },
   "apps": [
     {
       "name": "my-github-app",

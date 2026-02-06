@@ -1,0 +1,264 @@
+{
+  "start_time": "2026-02-06T21:13:23.171663",
+  "end_time": "2026-02-06T21:13:28.926256",
+  "total_requests": 1000,
+  "successful_requests": 1000,
+  "failed_requests": 0,
+  "total_duration_seconds": 5.754545500036329,
+  "requests_per_second": 173.77567003227048,
+  "latency_ms": {
+    "avg": 511.13434283901006,
+    "min": 305.72845903225243,
+    "max": 1402.8206249931827,
+    "p50": 463.070833531674,
+    "p95": 905.6186277710367,
+    "p99": 1290.2584764990024
+  },
+  "status_codes": {
+    "200": 1000
+  },
+  "app_usage": {
+    "pranav-test-app-1": {
+      "avg_used": 864.6666666666666,
+      "min_used": 717,
+      "max_used": 1016,
+      "samples": 6
+    },
+    "pranav-test-app-2": {
+      "avg_used": 861.0,
+      "min_used": 721,
+      "max_used": 1074,
+      "samples": 6
+    },
+    "pranav-test-app-3": {
+      "avg_used": 858.8333333333334,
+      "min_used": 721,
+      "max_used": 1011,
+      "samples": 6
+    }
+  },
+  "stats_snapshots": [
+    {
+      "timestamp": "2026-02-06T21:13:23.203282",
+      "stats": {
+        "apps": [
+          {
+            "name": "pranav-test-app-1",
+            "client_id": "Iv23liuiLuY95EhOqqEY",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7433,
+              "used": 717,
+              "reset_at": "2026-02-06T15:51:31Z"
+            }
+          },
+          {
+            "name": "pranav-test-app-2",
+            "client_id": "Iv23liBC3G2oJSTq85S0",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7429,
+              "used": 721,
+              "reset_at": "2026-02-06T15:51:14Z"
+            }
+          },
+          {
+            "name": "pranav-test-app-3",
+            "client_id": "Iv23liTtw0zreDKV12sD",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7429,
+              "used": 721,
+              "reset_at": "2026-02-06T15:51:27Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "timestamp": "2026-02-06T21:13:24.211303",
+      "stats": {
+        "apps": [
+          {
+            "name": "pranav-test-app-1",
+            "client_id": "Iv23liuiLuY95EhOqqEY",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7400,
+              "used": 750,
+              "reset_at": "2026-02-06T15:51:31Z"
+            }
+          },
+          {
+            "name": "pranav-test-app-2",
+            "client_id": "Iv23liBC3G2oJSTq85S0",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7399,
+              "used": 751,
+              "reset_at": "2026-02-06T15:51:14Z"
+            }
+          },
+          {
+            "name": "pranav-test-app-3",
+            "client_id": "Iv23liTtw0zreDKV12sD",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7394,
+              "used": 756,
+              "reset_at": "2026-02-06T15:51:27Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "timestamp": "2026-02-06T21:13:25.218583",
+      "stats": {
+        "apps": [
+          {
+            "name": "pranav-test-app-3",
+            "client_id": "Iv23liTtw0zreDKV12sD",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7346,
+              "used": 804,
+              "reset_at": "2026-02-06T15:51:27Z"
+            }
+          },
+          {
+            "name": "pranav-test-app-2",
+            "client_id": "Iv23liBC3G2oJSTq85S0",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7350,
+              "used": 800,
+              "reset_at": "2026-02-06T15:51:14Z"
+            }
+          },
+          {
+            "name": "pranav-test-app-1",
+            "client_id": "Iv23liuiLuY95EhOqqEY",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7303,
+              "used": 847,
+              "reset_at": "2026-02-06T15:51:31Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "timestamp": "2026-02-06T21:13:26.222523",
+      "stats": {
+        "apps": [
+          {
+            "name": "pranav-test-app-1",
+            "client_id": "Iv23liuiLuY95EhOqqEY",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7272,
+              "used": 878,
+              "reset_at": "2026-02-06T15:51:31Z"
+            }
+          },
+          {
+            "name": "pranav-test-app-3",
+            "client_id": "Iv23liTtw0zreDKV12sD",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7263,
+              "used": 887,
+              "reset_at": "2026-02-06T15:51:27Z"
+            }
+          },
+          {
+            "name": "pranav-test-app-2",
+            "client_id": "Iv23liBC3G2oJSTq85S0",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7255,
+              "used": 895,
+              "reset_at": "2026-02-06T15:51:14Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "timestamp": "2026-02-06T21:13:27.228882",
+      "stats": {
+        "apps": [
+          {
+            "name": "pranav-test-app-2",
+            "client_id": "Iv23liBC3G2oJSTq85S0",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7225,
+              "used": 925,
+              "reset_at": "2026-02-06T15:51:14Z"
+            }
+          },
+          {
+            "name": "pranav-test-app-3",
+            "client_id": "Iv23liTtw0zreDKV12sD",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7176,
+              "used": 974,
+              "reset_at": "2026-02-06T15:51:27Z"
+            }
+          },
+          {
+            "name": "pranav-test-app-1",
+            "client_id": "Iv23liuiLuY95EhOqqEY",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7170,
+              "used": 980,
+              "reset_at": "2026-02-06T15:51:31Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "timestamp": "2026-02-06T21:13:28.232388",
+      "stats": {
+        "apps": [
+          {
+            "name": "pranav-test-app-3",
+            "client_id": "Iv23liTtw0zreDKV12sD",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7139,
+              "used": 1011,
+              "reset_at": "2026-02-06T15:51:27Z"
+            }
+          },
+          {
+            "name": "pranav-test-app-1",
+            "client_id": "Iv23liuiLuY95EhOqqEY",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7134,
+              "used": 1016,
+              "reset_at": "2026-02-06T15:51:31Z"
+            }
+          },
+          {
+            "name": "pranav-test-app-2",
+            "client_id": "Iv23liBC3G2oJSTq85S0",
+            "rate_limit": {
+              "limit": 8150,
+              "remaining": 7076,
+              "used": 1074,
+              "reset_at": "2026-02-06T15:51:14Z"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
