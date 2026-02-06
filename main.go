@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/blaze2305/github_proxy/cache"
 	"github.com/blaze2305/github_proxy/config"
 	"github.com/blaze2305/github_proxy/proxy"
 	"github.com/blaze2305/github_proxy/selector"
@@ -59,11 +60,24 @@ func run(configPath string) error {
 	}
 	log.Println("Initial rate limits fetched successfully")
 
+	// Create cache if enabled
+	var responseCache cache.Cache
+	if cfg.Cache.Enabled {
+		var err error
+		responseCache, err = createCache(cfg.Cache)
+		if err != nil {
+			return fmt.Errorf("failed to create cache: %w", err)
+		}
+		defer responseCache.Close()
+		log.Printf("Response cache enabled (type=%s, ttl=%ds)", cfg.Cache.Type, cfg.Cache.TTLSeconds)
+	}
+
 	// Create proxy server
 	srv, err := proxy.NewServer(proxy.Config{
 		ListenAddr:    cfg.ListenAddr,
 		GitHubAPIBase: cfg.GitHubAPIBase,
 		Selector:      sel,
+		Cache:         responseCache,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create server: %w", err)
@@ -103,5 +117,26 @@ func createStore(cfg config.StoreConfig) (store.Store, error) {
 		})
 	default:
 		return nil, fmt.Errorf("unknown store type: %s", cfg.Type)
+	}
+}
+
+func createCache(cfg config.CacheConfig) (cache.Cache, error) {
+	ttl := time.Duration(cfg.TTLSeconds) * time.Second
+
+	switch cfg.Type {
+	case "memory":
+		return cache.NewMemoryCache(cache.MemoryConfig{
+			TTL:      ttl,
+			MaxItems: cfg.MaxItems,
+		}), nil
+	case "redis":
+		return cache.NewRedisCache(cache.RedisConfig{
+			Addr:     cfg.RedisAddr,
+			Password: cfg.RedisPass,
+			DB:       cfg.RedisDB,
+			TTL:      ttl,
+		})
+	default:
+		return nil, fmt.Errorf("unknown cache type: %s", cfg.Type)
 	}
 }

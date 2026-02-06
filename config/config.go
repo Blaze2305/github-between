@@ -34,12 +34,24 @@ type StoreConfig struct {
 	RedisPrefix string    `json:"redis_prefix"`
 }
 
+// CacheConfig represents the response cache configuration.
+type CacheConfig struct {
+	Enabled    bool   `json:"enabled"`
+	Type       string `json:"type"` // "memory" or "redis"
+	TTLSeconds int    `json:"ttl_seconds"`
+	MaxItems   int    `json:"max_items"` // for memory cache
+	RedisAddr  string `json:"redis_addr"`
+	RedisPass  string `json:"redis_pass"`
+	RedisDB    int    `json:"redis_db"`
+}
+
 // Config represents the complete proxy configuration.
 type Config struct {
 	Apps          []AppConfig `json:"apps"`
 	ListenAddr    string      `json:"listen_addr"`
 	GitHubAPIBase string      `json:"github_api_base"`
 	Store         StoreConfig `json:"store"`
+	Cache         CacheConfig `json:"cache"`
 }
 
 // Load reads and parses the configuration from the specified file path.
@@ -97,6 +109,16 @@ func (c *Config) applyDefaults() error {
 	}
 	if c.Store.RedisPrefix == "" {
 		c.Store.RedisPrefix = "ghproxy"
+	}
+	// Cache defaults
+	if c.Cache.Type == "" {
+		c.Cache.Type = "memory"
+	}
+	if c.Cache.TTLSeconds <= 0 {
+		c.Cache.TTLSeconds = 60
+	}
+	if c.Cache.MaxItems <= 0 {
+		c.Cache.MaxItems = 10000
 	}
 	return nil
 }

@@ -2,6 +2,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/blaze2305/github_proxy/cache"
 	"github.com/blaze2305/github_proxy/metrics"
 	"github.com/blaze2305/github_proxy/selector"
 	"github.com/blaze2305/github_proxy/store"
@@ -24,6 +26,7 @@ type Server struct {
 	selector      *selector.AppSelector
 	githubAPIBase *url.URL
 	httpServer    *http.Server
+	cache         cache.Cache
 }
 
 // Config holds the server configuration.
@@ -31,6 +34,7 @@ type Config struct {
 	ListenAddr    string
 	GitHubAPIBase string
 	Selector      *selector.AppSelector
+	Cache         cache.Cache // optional, nil disables caching
 }
 
 // NewServer creates a new proxy server.
@@ -43,6 +47,7 @@ func NewServer(cfg Config) (*Server, error) {
 	s := &Server{
 		selector:      cfg.Selector,
 		githubAPIBase: githubURL,
+		cache:         cfg.Cache,
 	}
 
 	mux := http.NewServeMux()
@@ -139,6 +144,29 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	ctx := r.Context()
+
+	// Check cache for GET requests
+	cacheKey := cache.Key(r)
+	if s.cache != nil && cacheKey != "" {
+		if item := s.cache.Get(cacheKey); item != nil {
+			// Cache hit
+			metrics.CacheHits.WithLabelValues("hit").Inc()
+			for key, values := range item.Headers {
+				for _, value := range values {
+					w.Header().Add(key, value)
+				}
+			}
+			w.Header().Set("X-Cache", "HIT")
+			w.WriteHeader(item.StatusCode)
+			w.Write(item.Body)
+
+			duration := time.Since(start)
+			log.Printf("[REQUEST] %s %s - cache=HIT status=%d duration=%s",
+				r.Method, r.URL.Path, item.StatusCode, duration.Round(time.Millisecond))
+			return
+		}
+		metrics.CacheHits.WithLabelValues("miss").Inc()
+	}
 
 	// Buffer request body for potential retries
 	var bodyBytes []byte
@@ -273,16 +301,31 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	defer lastResp.Body.Close()
 
+	// Read response body for caching
+	respBody, err := io.ReadAll(lastResp.Body)
+	if err != nil {
+		log.Printf("[REQUEST] %s %s - error reading response: %v", r.Method, r.URL.Path, err)
+		metrics.RequestsTotal.WithLabelValues(r.Method, "502", lastApp.Name).Inc()
+		http.Error(w, "failed to read response", http.StatusBadGateway)
+		return
+	}
+
+	// Cache the response for GET requests
+	if s.cache != nil && cacheKey != "" && lastResp.StatusCode >= 200 && lastResp.StatusCode < 300 {
+		s.cache.Set(cacheKey, respBody, lastResp.Header, lastResp.StatusCode)
+	}
+
 	// Copy response headers
 	for key, values := range lastResp.Header {
 		for _, value := range values {
 			w.Header().Add(key, value)
 		}
 	}
+	w.Header().Set("X-Cache", "MISS")
 
 	// Write status code and body
 	w.WriteHeader(lastResp.StatusCode)
-	io.Copy(w, lastResp.Body)
+	io.Copy(w, bytes.NewReader(respBody))
 
 	// Record metrics
 	duration := time.Since(start)
