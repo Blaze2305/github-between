@@ -96,6 +96,7 @@ The proxy automatically:
 | Endpoint | Description |
 |----------|-------------|
 | `/_health` | Health check (returns `OK`) |
+| `/_refresh` | Refresh the API usage stats by fetching from github |
 | `/_stats` | JSON stats for all registered apps |
 | `/*` | Proxied to GitHub API |
 
@@ -167,7 +168,7 @@ blaze2305 (me) for all my 83 ( as of 6/2/2026 ) repositories.
 #### Initial stats
 
 ```json
-  {
+{
   "apps": [
     {
       "name": "pranav-test-app-2",
@@ -176,7 +177,7 @@ blaze2305 (me) for all my 83 ( as of 6/2/2026 ) repositories.
         "limit": 8150,
         "remaining": 8150,
         "used": 0,
-        "reset_at": "2026-02-06T16:56:20Z"
+        "reset_at": "2026-02-06T18:43:10Z"
       }
     },
     {
@@ -186,7 +187,7 @@ blaze2305 (me) for all my 83 ( as of 6/2/2026 ) repositories.
         "limit": 8150,
         "remaining": 8150,
         "used": 0,
-        "reset_at": "2026-02-06T16:56:20Z"
+        "reset_at": "2026-02-06T18:43:10Z"
       }
     },
     {
@@ -196,7 +197,7 @@ blaze2305 (me) for all my 83 ( as of 6/2/2026 ) repositories.
         "limit": 8150,
         "remaining": 8150,
         "used": 0,
-        "reset_at": "2026-02-06T16:56:20Z"
+        "reset_at": "2026-02-06T18:43:09Z"
       }
     }
   ]
@@ -208,68 +209,68 @@ Ran the load test script to make 20000 ( which is more than double the max for o
 ```bash
 docker compose down -v # to get rid of any lingering volumes from older runs
 docker compose up # bring things up
-python loadtest.py  http://localhost:8080 -n 10000 -w 100 # test!! LFG
+python loadtest.py  http://localhost:8080 -n 20000 -w 100 # test!! LFG
 ```
 
 #### Results
 
 ```bash
-❯ python loadtest.py  http://localhost:8080 -n 10000 -w 100
-Starting load test: 10000 requests with 100 workers
+❯ python loadtest.py  http://localhost:8080 -n 20000 -w 100
+Starting load test: 20000 requests with 100 workers
 Target server: http://localhost:8080
 Endpoints: /repos/blaze2305/partial-json-parser/commits, /repositories, /users/blaze2305/repos, /repos/blaze2305/partial-json-parser/activity
 ------------------------------------------------------------
-Progress: 1000/10000 (10%)
-Progress: 2000/10000 (20%)
-Progress: 3000/10000 (30%)
-Progress: 4000/10000 (40%)
-Progress: 5000/10000 (50%)
-Progress: 6000/10000 (60%)
-Progress: 7000/10000 (70%)
-Progress: 8000/10000 (80%)
-Progress: 9000/10000 (90%)
-Progress: 10000/10000 (100%)
+Progress: 2000/20000 (10%)
+Progress: 4000/20000 (20%)
+Progress: 6000/20000 (30%)
+Progress: 8000/20000 (40%)
+Progress: 10000/20000 (50%)
+Progress: 12000/20000 (60%)
+Progress: 14000/20000 (70%)
+Progress: 16000/20000 (80%)
+Progress: 18000/20000 (90%)
+Progress: 20000/20000 (100%)
 
 ============================================================
 LOAD TEST RESULTS
 ============================================================
-Duration:          46.57s
-Total Requests:    10000
-Successful:        10000
+Duration:          87.95s
+Total Requests:    20000
+Successful:        20000
 Failed:            0
-Requests/sec:      214.71
+Requests/sec:      227.40
 ------------------------------------------------------------
 Latency (ms):
-  Min:             306.91
-  Avg:             462.18
-  Max:             2165.29
-  P50:             436.90
-  P95:             657.83
-  P99:             1361.31
+  Min:             308.77
+  Avg:             435.55
+  Max:             1898.07
+  P50:             423.88
+  P95:             573.14
+  P99:             803.91
 ------------------------------------------------------------
 Status Codes:
-  200: 10000
+  200: 20000
 ------------------------------------------------------------
 App Usage (rate_limit.used):
   pranav-test-app-1:
-    Avg:  2983.0
-    Min:  1259
-    Max:  4613
+    Avg:  3301.1
+    Min:  0
+    Max:  6669
   pranav-test-app-2:
-    Avg:  2985.4
-    Min:  1263
-    Max:  4564
+    Avg:  3299.1
+    Min:  0
+    Max:  6687
   pranav-test-app-3:
-    Avg:  2990.2
-    Min:  1276
-    Max:  4579
+    Avg:  3301.7
+    Min:  0
+    Max:  6641
 ------------------------------------------------------------
-Stats Snapshots:   47
+Stats Snapshots:   88
 ============================================================
 ```
 
-Each app used a little more than half their total quota , with the sever handling 214 req/s 
-The result json can be found in `scripts/loadtest_results_10000_req.json`
+Each app used around 6600 requests ( ~80% of their total quota ) , with the sever handling 227 req/s 
+The result json can be found in `scripts/loadtest_results_20000_req.json`
 
 ## Development
 

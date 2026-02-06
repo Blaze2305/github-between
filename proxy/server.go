@@ -45,6 +45,7 @@ func NewServer(cfg Config) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/_health", s.handleHealth)
 	mux.HandleFunc("/_stats", s.handleStats)
+	mux.HandleFunc("/_refresh", s.handleRefresh)
 	mux.HandleFunc("/", s.handleProxy)
 
 	s.httpServer = &http.Server{
@@ -91,6 +92,39 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		Apps []store.AppStats `json:"apps"`
 	}{
 		Apps: stats,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(response)
+}
+
+// handleRefresh handles the refresh endpoint to re-fetch rate limits from GitHub.
+func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	log.Println("[REFRESH] Refreshing rate limits from GitHub...")
+
+	if err := s.selector.FetchInitialRateLimits(ctx, s.githubAPIBase.String()); err != nil {
+		log.Printf("[REFRESH] Failed to refresh rate limits: %v", err)
+		http.Error(w, fmt.Sprintf("failed to refresh rate limits: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	log.Println("[REFRESH] Rate limits refreshed successfully")
+
+	// Return updated stats
+	stats, err := s.selector.GetAllStats(ctx)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to get stats: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	response := struct {
+		Message string           `json:"message"`
+		Apps    []store.AppStats `json:"apps"`
+	}{
+		Message: "Rate limits refreshed successfully",
+		Apps:    stats,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
