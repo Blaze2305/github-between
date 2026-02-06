@@ -105,7 +105,7 @@ func (r *RedisStore) IncrementUsage(ctx context.Context, clientID string) (int64
 func (r *RedisStore) UpdateRateLimit(ctx context.Context, clientID string, info RateLimitInfo) error {
 	key := r.keyRateLimit(clientID)
 
-	// Use pipeline to update both the hash and sorted set score atomically
+	// Use pipeline to update both the hash and sorted set score
 	pipe := r.client.Pipeline()
 
 	// Update rate limit hash
