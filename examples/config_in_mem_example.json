@@ -1,0 +1,14 @@
+{
+  "listen_addr": ":8080",
+  "github_api_base": "https://api.github.com",
+  "store": {
+    "type": "memory"
+  },
+  "apps": [
+    {
+      "client_id": "Iv1.your_client_id_here",
+      "installation_id": 12345678,
+      "private_key_file": "/path/to/your/private-key.pem"
+    }
+  ]
+}

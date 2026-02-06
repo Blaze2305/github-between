@@ -1,0 +1,18 @@
+{
+  "listen_addr": ":8080",
+  "github_api_base": "https://api.github.com",
+  "store": {
+    "type": "redis",
+    "redis_addr": "redis:6379",
+    "redis_pass": "",
+    "redis_db": 0,
+    "redis_prefix": "ghproxy"
+  },
+  "apps": [
+    {
+      "client_id": "Iv1.your_client_id_here",
+      "installation_id": 12345678,
+      "private_key_file": "/app/keys/app1-private-key.pem"
+    }
+  ]
+}
