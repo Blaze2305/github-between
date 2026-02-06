@@ -184,6 +184,7 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	resp, err := app.HTTPClient.Do(proxyReq)
 	if err != nil {
 		log.Printf("[REQUEST] %s %s - app=%q - error proxying: %v", r.Method, r.URL.Path, app.Name, err)
+		s.selector.RecordFailure(app.ClientID)
 		metrics.RequestsTotal.WithLabelValues(r.Method, "502", app.Name).Inc()
 		http.Error(w, "failed to proxy request", http.StatusBadGateway)
 		return
@@ -195,6 +196,13 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	if err := s.selector.UpdateRateLimit(ctx, app.ClientID, rateLimitInfo); err != nil {
 		log.Printf("[REQUEST] %s %s - app=%q - error updating rate limit: %v", r.Method, r.URL.Path, app.Name, err)
 		// Don't fail the request, just log the error
+	}
+
+	// Record circuit breaker outcome based on response status
+	if resp.StatusCode >= 500 {
+		s.selector.RecordFailure(app.ClientID)
+	} else {
+		s.selector.RecordSuccess(app.ClientID)
 	}
 
 	// Update rate limit metrics

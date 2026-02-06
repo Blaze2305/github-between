@@ -43,9 +43,10 @@ func run(configPath string) error {
 
 	log.Printf("Using %s store", cfg.Store.Type)
 
-	// Create app selector
+	// Create app selector with circuit breaker config
 	ctx := context.Background()
-	sel, err := selector.New(ctx, st, cfg.Apps)
+	cbConfig := selector.DefaultCircuitBreakerConfig()
+	sel, err := selector.New(ctx, st, cfg.Apps, cbConfig)
 	if err != nil {
 		return fmt.Errorf("failed to create selector: %w", err)
 	}

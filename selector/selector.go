@@ -26,9 +26,11 @@ var sharedTransport = &http.Transport{
 
 // AppSelector manages multiple GitHub Apps and selects the least-used one for requests.
 type AppSelector struct {
-	store store.Store
-	apps  map[string]*AppEntry
-	mu    sync.RWMutex
+	store           store.Store
+	apps            map[string]*AppEntry
+	circuitBreakers map[string]*CircuitBreaker
+	cbConfig        CircuitBreakerConfig
+	mu              sync.RWMutex
 }
 
 // AppEntry holds the OAuth2 client for a GitHub App.
@@ -41,10 +43,12 @@ type AppEntry struct {
 }
 
 // New creates a new AppSelector with the given store and app configurations.
-func New(ctx context.Context, s store.Store, apps []config.AppConfig) (*AppSelector, error) {
+func New(ctx context.Context, s store.Store, apps []config.AppConfig, cbConfig CircuitBreakerConfig) (*AppSelector, error) {
 	selector := &AppSelector{
-		store: s,
-		apps:  make(map[string]*AppEntry),
+		store:           s,
+		apps:            make(map[string]*AppEntry),
+		circuitBreakers: make(map[string]*CircuitBreaker),
+		cbConfig:        cbConfig,
 	}
 
 	for _, appCfg := range apps {
@@ -54,6 +58,7 @@ func New(ctx context.Context, s store.Store, apps []config.AppConfig) (*AppSelec
 		}
 
 		selector.apps[appCfg.ClientID] = entry
+		selector.circuitBreakers[appCfg.ClientID] = NewCircuitBreaker(appCfg.Name, cbConfig)
 
 		if err := s.RegisterApp(ctx, appCfg.ClientID); err != nil {
 			return nil, fmt.Errorf("failed to register app %s: %w", appCfg.ClientID, err)
@@ -119,6 +124,40 @@ func (s *AppSelector) SelectApp(ctx context.Context) (*AppEntry, error) {
 // UpdateRateLimit updates the rate limit information for an app.
 func (s *AppSelector) UpdateRateLimit(ctx context.Context, clientID string, info store.RateLimitInfo) error {
 	return s.store.UpdateRateLimit(ctx, clientID, info)
+}
+
+// RecordSuccess records a successful request for circuit breaker.
+func (s *AppSelector) RecordSuccess(clientID string) {
+	s.mu.RLock()
+	cb, ok := s.circuitBreakers[clientID]
+	s.mu.RUnlock()
+
+	if ok {
+		cb.RecordSuccess()
+	}
+}
+
+// RecordFailure records a failed request for circuit breaker.
+func (s *AppSelector) RecordFailure(clientID string) {
+	s.mu.RLock()
+	cb, ok := s.circuitBreakers[clientID]
+	s.mu.RUnlock()
+
+	if ok {
+		cb.RecordFailure()
+	}
+}
+
+// IsCircuitOpen returns true if the circuit breaker for the app is open.
+func (s *AppSelector) IsCircuitOpen(clientID string) bool {
+	s.mu.RLock()
+	cb, ok := s.circuitBreakers[clientID]
+	s.mu.RUnlock()
+
+	if !ok {
+		return false
+	}
+	return !cb.CanExecute()
 }
 
 // GetAllStats returns usage statistics for all apps.
