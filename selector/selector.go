@@ -16,8 +16,9 @@ import (
 
 // sharedTransport is a connection-pooled transport shared across all app clients.
 var sharedTransport = &http.Transport{
-	MaxIdleConns:        100,
-	MaxIdleConnsPerHost: 10,
+	MaxIdleConns:        1000,
+	MaxIdleConnsPerHost: 100,
+	MaxConnsPerHost:     0, // unlimited
 	IdleConnTimeout:     90 * time.Second,
 	DisableCompression:  false,
 	ForceAttemptHTTP2:   true,

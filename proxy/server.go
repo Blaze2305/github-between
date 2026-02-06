@@ -48,8 +48,13 @@ func NewServer(cfg Config) (*Server, error) {
 	mux.HandleFunc("/", s.handleProxy)
 
 	s.httpServer = &http.Server{
-		Addr:    cfg.ListenAddr,
-		Handler: mux,
+		Addr:              cfg.ListenAddr,
+		Handler:           mux,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20, // 1 MB
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	return s, nil
