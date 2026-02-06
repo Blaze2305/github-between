@@ -251,6 +251,39 @@ class LoadTester:
         )
 
 
+def calculate_app_usage_stats(snapshots: list[dict]) -> dict[str, dict]:
+    """Calculate average usage statistics per app from snapshots."""
+    app_usage: dict[str, list[int]] = {}
+
+    for snapshot in snapshots:
+        stats = snapshot.get("stats", {})
+        if "error" in stats:
+            continue
+
+        apps = stats.get("apps", [])
+        for app in apps:
+            name = app.get("name") or app.get("client_id", "unknown")
+            rate_limit = app.get("rate_limit", {})
+            used = rate_limit.get("used", 0)
+
+            if name not in app_usage:
+                app_usage[name] = []
+            app_usage[name].append(used)
+
+    # Calculate stats for each app
+    result = {}
+    for name, usages in app_usage.items():
+        if usages:
+            result[name] = {
+                "avg_used": sum(usages) / len(usages),
+                "min_used": min(usages),
+                "max_used": max(usages),
+                "samples": len(usages),
+            }
+
+    return result
+
+
 def print_results(results: LoadTestResults):
     """Print results to console."""
     print("\n" + "=" * 60)
@@ -274,12 +307,30 @@ def print_results(results: LoadTestResults):
     for code, count in sorted(results.status_codes.items()):
         print(f"  {code}: {count}")
     print("-" * 60)
+
+    # Print per-app usage stats
+    if results.stats_snapshots:
+        app_stats = calculate_app_usage_stats(results.stats_snapshots)
+        if app_stats:
+            print("App Usage (rate_limit.used):")
+            for name, stats in sorted(app_stats.items()):
+                print(f"  {name}:")
+                print(f"    Avg:  {stats['avg_used']:.1f}")
+                print(f"    Min:  {stats['min_used']}")
+                print(f"    Max:  {stats['max_used']}")
+            print("-" * 60)
+
     print(f"Stats Snapshots:   {len(results.stats_snapshots)}")
     print("=" * 60)
 
 
 def save_results(results: LoadTestResults, output_path: str):
     """Save results to JSON file."""
+    # Calculate app usage stats
+    app_usage_stats = {}
+    if results.stats_snapshots:
+        app_usage_stats = calculate_app_usage_stats(results.stats_snapshots)
+
     data = {
         "start_time": results.start_time,
         "end_time": results.end_time,
@@ -297,6 +348,7 @@ def save_results(results: LoadTestResults, output_path: str):
             "p99": results.p99_latency_ms,
         },
         "status_codes": {str(k): v for k, v in results.status_codes.items()},
+        "app_usage": app_usage_stats,
         "stats_snapshots": results.stats_snapshots,
     }
 
