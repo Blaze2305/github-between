@@ -1,5 +1,5 @@
 # Build stage
-FROM golang:1.23-alpine AS builder
+FROM golang:1.25-alpine AS builder
 
 WORKDIR /app
 
@@ -23,8 +23,6 @@ RUN apk add --no-cache ca-certificates tzdata
 RUN adduser -D -g '' appuser
 
 COPY --from=builder /github-proxy /app/github-proxy
-
-COPY config.example.json /app/config.example.json
 
 RUN chown -R appuser:appuser /app
 

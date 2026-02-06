@@ -1,3 +1,4 @@
 .helix
 github-proxy
 bin/
+config.json

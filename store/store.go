@@ -41,6 +41,7 @@ type Store interface {
 
 // AppStats represents usage statistics for a single app.
 type AppStats struct {
+	Name       string        `json:"name"`
 	ClientID   string        `json:"client_id"`
 	UsageCount int64         `json:"usage_count"`
 	RateLimit  RateLimitInfo `json:"rate_limit"`

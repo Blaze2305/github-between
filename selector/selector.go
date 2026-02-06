@@ -22,6 +22,7 @@ type AppSelector struct {
 
 // AppEntry holds the OAuth2 client for a GitHub App.
 type AppEntry struct {
+	Name           string
 	ClientID       string
 	InstallationID int64
 	TokenSource    oauth2.TokenSource
@@ -64,6 +65,7 @@ func createAppEntry(ctx context.Context, appCfg config.AppConfig) (*AppEntry, er
 	httpClient := oauth2.NewClient(ctx, installationTokenSource)
 
 	return &AppEntry{
+		Name:           appCfg.Name,
 		ClientID:       appCfg.ClientID,
 		InstallationID: appCfg.InstallationID,
 		TokenSource:    installationTokenSource,
@@ -102,7 +104,21 @@ func (s *AppSelector) UpdateRateLimit(ctx context.Context, clientID string, info
 
 // GetAllStats returns usage statistics for all apps.
 func (s *AppSelector) GetAllStats(ctx context.Context) ([]store.AppStats, error) {
-	return s.store.GetAllStats(ctx)
+	stats, err := s.store.GetAllStats(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Add app names to stats
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for i := range stats {
+		if entry, ok := s.apps[stats[i].ClientID]; ok {
+			stats[i].Name = entry.Name
+		}
+	}
+
+	return stats, nil
 }
 
 // GetApp returns the AppEntry for the specified client ID.
