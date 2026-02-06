@@ -71,13 +71,13 @@ func (r *RedisStore) RegisterApp(ctx context.Context, clientID string) error {
 
 // GetAppStats returns usage statistics for an app.
 func (r *RedisStore) GetAppStats(ctx context.Context, clientID string) (*AppStats, error) {
-	// Get usage count from sorted set
-	score, err := r.client.ZScore(ctx, r.keyApps(), clientID).Result()
+	// Check if app exists in sorted set
+	_, err := r.client.ZScore(ctx, r.keyApps(), clientID).Result()
 	if err == redis.Nil {
 		return nil, ErrAppNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to get usage count: %w", err)
+		return nil, fmt.Errorf("failed to check app: %w", err)
 	}
 
 	// Get rate limit info
@@ -87,9 +87,8 @@ func (r *RedisStore) GetAppStats(ctx context.Context, clientID string) (*AppStat
 	}
 
 	return &AppStats{
-		ClientID:   clientID,
-		UsageCount: int64(score),
-		RateLimit:  rl,
+		ClientID:  clientID,
+		RateLimit: rl,
 	}, nil
 }
 
@@ -105,17 +104,31 @@ func (r *RedisStore) IncrementUsage(ctx context.Context, clientID string) (int64
 // UpdateRateLimit updates rate limit info for an app.
 func (r *RedisStore) UpdateRateLimit(ctx context.Context, clientID string, info RateLimitInfo) error {
 	key := r.keyRateLimit(clientID)
-	return r.client.HSet(ctx, key,
+
+	// Use pipeline to update both the hash and sorted set score atomically
+	pipe := r.client.Pipeline()
+
+	// Update rate limit hash
+	pipe.HSet(ctx, key,
 		"limit", info.Limit,
 		"remaining", info.Remaining,
 		"used", info.Used,
 		"reset_at", info.ResetAt.Unix(),
-	).Err()
+	)
+
+	// Update sorted set score to rate_limit.used for selection
+	pipe.ZAdd(ctx, r.keyApps(), redis.Z{
+		Score:  float64(info.Used),
+		Member: clientID,
+	})
+
+	_, err := pipe.Exec(ctx)
+	return err
 }
 
-// GetLeastUsedApp returns the client ID with the lowest usage count.
+// GetLeastUsedApp returns the client ID with the lowest rate limit Used value.
 func (r *RedisStore) GetLeastUsedApp(ctx context.Context) (string, error) {
-	// Get the first element from sorted set (lowest score)
+	// Get the first element from sorted set (lowest score = lowest rate_limit.used)
 	result, err := r.client.ZRange(ctx, r.keyApps(), 0, 0).Result()
 	if err != nil {
 		return "", fmt.Errorf("failed to get least used app: %w", err)
@@ -144,9 +157,8 @@ func (r *RedisStore) GetAllStats(ctx context.Context) ([]AppStats, error) {
 		}
 
 		stats = append(stats, AppStats{
-			ClientID:   clientID,
-			UsageCount: int64(z.Score),
-			RateLimit:  rl,
+			ClientID:  clientID,
+			RateLimit: rl,
 		})
 	}
 

@@ -26,8 +26,7 @@ func newMockStore() *mockStore {
 func (m *mockStore) RegisterApp(ctx context.Context, clientID string) error {
 	m.callCounts["RegisterApp"]++
 	m.apps[clientID] = &store.AppStats{
-		ClientID:   clientID,
-		UsageCount: 0,
+		ClientID: clientID,
 	}
 	if m.leastUsed == "" {
 		m.leastUsed = clientID
@@ -45,9 +44,8 @@ func (m *mockStore) GetAppStats(ctx context.Context, clientID string) (*store.Ap
 
 func (m *mockStore) IncrementUsage(ctx context.Context, clientID string) (int64, error) {
 	m.callCounts["IncrementUsage"]++
-	if stats, ok := m.apps[clientID]; ok {
-		stats.UsageCount++
-		return stats.UsageCount, nil
+	if _, ok := m.apps[clientID]; ok {
+		return 1, nil
 	}
 	return 0, store.ErrAppNotFound
 }

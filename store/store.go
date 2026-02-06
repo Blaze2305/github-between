@@ -29,7 +29,7 @@ type Store interface {
 	// UpdateRateLimit updates the rate limit information for an app.
 	UpdateRateLimit(ctx context.Context, clientID string, info RateLimitInfo) error
 
-	// GetLeastUsedApp returns the client ID of the app with the lowest usage count.
+	// GetLeastUsedApp returns the client ID of the app with the lowest rate limit Used value.
 	GetLeastUsedApp(ctx context.Context) (string, error)
 
 	// GetAllStats returns usage statistics for all registered apps.
@@ -41,10 +41,9 @@ type Store interface {
 
 // AppStats represents usage statistics for a single app.
 type AppStats struct {
-	Name       string        `json:"name"`
-	ClientID   string        `json:"client_id"`
-	UsageCount int64         `json:"usage_count"`
-	RateLimit  RateLimitInfo `json:"rate_limit"`
+	Name      string        `json:"name"`
+	ClientID  string        `json:"client_id"`
+	RateLimit RateLimitInfo `json:"rate_limit"`
 }
 
 // RateLimitInfo represents GitHub API rate limit information.

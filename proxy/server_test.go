@@ -79,19 +79,19 @@ func (m *mockSelectorForStats) GetAllStats(ctx context.Context) ([]store.AppStat
 func TestServer_HandleStats(t *testing.T) {
 	stats := []store.AppStats{
 		{
-			ClientID:   "app1",
-			UsageCount: 100,
+			ClientID: "app1",
 			RateLimit: store.RateLimitInfo{
 				Limit:     5000,
 				Remaining: 4900,
+				Used:      100,
 			},
 		},
 		{
-			ClientID:   "app2",
-			UsageCount: 50,
+			ClientID: "app2",
 			RateLimit: store.RateLimitInfo{
 				Limit:     5000,
 				Remaining: 4950,
+				Used:      50,
 			},
 		},
 	}
@@ -137,8 +137,8 @@ func TestServer_HandleStats(t *testing.T) {
 		t.Errorf("Apps[0].ClientID = %v, want app1", result.Apps[0].ClientID)
 	}
 
-	if result.Apps[0].UsageCount != 100 {
-		t.Errorf("Apps[0].UsageCount = %v, want 100", result.Apps[0].UsageCount)
+	if result.Apps[0].RateLimit.Used != 100 {
+		t.Errorf("Apps[0].RateLimit.Used = %v, want 100", result.Apps[0].RateLimit.Used)
 	}
 }
 

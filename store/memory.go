@@ -62,9 +62,8 @@ func (m *MemoryStore) GetAppStats(ctx context.Context, clientID string) (*AppSta
 	rl := data.rateLimit.Load()
 
 	return &AppStats{
-		ClientID:   clientID,
-		UsageCount: data.usageCount.Load(),
-		RateLimit:  *rl,
+		ClientID:  clientID,
+		RateLimit: *rl,
 	}, nil
 }
 
@@ -78,13 +77,6 @@ func (m *MemoryStore) IncrementUsage(ctx context.Context, clientID string) (int6
 	data := value.(*appData)
 	newCount := data.usageCount.Add(1)
 
-	// Update heap position since usage count changed
-	m.heapMu.Lock()
-	if data.heapIndex >= 0 {
-		heap.Fix(m.heap, data.heapIndex)
-	}
-	m.heapMu.Unlock()
-
 	return newCount, nil
 }
 
@@ -97,10 +89,18 @@ func (m *MemoryStore) UpdateRateLimit(ctx context.Context, clientID string, info
 
 	data := value.(*appData)
 	data.rateLimit.Store(&info)
+
+	// Update heap position since rate limit Used is the selection criteria
+	m.heapMu.Lock()
+	if data.heapIndex >= 0 {
+		heap.Fix(m.heap, data.heapIndex)
+	}
+	m.heapMu.Unlock()
+
 	return nil
 }
 
-// GetLeastUsedApp returns the client ID with the lowest usage count.
+// GetLeastUsedApp returns the client ID with the lowest rate limit Used value.
 func (m *MemoryStore) GetLeastUsedApp(ctx context.Context) (string, error) {
 	m.heapMu.Lock()
 	defer m.heapMu.Unlock()
@@ -123,9 +123,8 @@ func (m *MemoryStore) GetAllStats(ctx context.Context) ([]AppStats, error) {
 		rl := data.rateLimit.Load()
 
 		stats = append(stats, AppStats{
-			ClientID:   data.clientID,
-			UsageCount: data.usageCount.Load(),
-			RateLimit:  *rl,
+			ClientID:  data.clientID,
+			RateLimit: *rl,
 		})
 		return true
 	})
@@ -145,7 +144,10 @@ type minHeap []*appData
 func (h minHeap) Len() int { return len(h) }
 
 func (h minHeap) Less(i, j int) bool {
-	return h[i].usageCount.Load() < h[j].usageCount.Load()
+	// Compare by rate limit Used - select the app with lowest API usage in current window
+	iRL := h[i].rateLimit.Load()
+	jRL := h[j].rateLimit.Load()
+	return iRL.Used < jRL.Used
 }
 
 func (h minHeap) Swap(i, j int) {

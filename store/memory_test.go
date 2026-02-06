@@ -46,9 +46,6 @@ func TestMemoryStore_GetAppStats(t *testing.T) {
 		t.Errorf("ClientID = %v, want app1", stats.ClientID)
 	}
 
-	if stats.UsageCount != 0 {
-		t.Errorf("UsageCount = %v, want 0", stats.UsageCount)
-	}
 }
 
 func TestMemoryStore_IncrementUsage(t *testing.T) {
@@ -81,11 +78,6 @@ func TestMemoryStore_IncrementUsage(t *testing.T) {
 		t.Errorf("count = %v, want 2", count)
 	}
 
-	// Verify via stats
-	stats, _ := s.GetAppStats(ctx, "app1")
-	if stats.UsageCount != 2 {
-		t.Errorf("UsageCount = %v, want 2", stats.UsageCount)
-	}
 }
 
 func TestMemoryStore_UpdateRateLimit(t *testing.T) {
@@ -147,29 +139,28 @@ func TestMemoryStore_GetLeastUsedApp(t *testing.T) {
 		t.Errorf("clientID = %v, want app1", clientID)
 	}
 
-	// Multiple apps - should return least used
+	// Multiple apps - should return app with lowest rate_limit.used
 	s.RegisterApp(ctx, "app2")
 	s.RegisterApp(ctx, "app3")
 
-	// Increment app1 twice, app2 once
-	s.IncrementUsage(ctx, "app1")
-	s.IncrementUsage(ctx, "app1")
-	s.IncrementUsage(ctx, "app2")
+	// Set rate limits: app1=200, app2=100, app3=50
+	s.UpdateRateLimit(ctx, "app1", RateLimitInfo{Limit: 5000, Remaining: 4800, Used: 200})
+	s.UpdateRateLimit(ctx, "app2", RateLimitInfo{Limit: 5000, Remaining: 4900, Used: 100})
+	s.UpdateRateLimit(ctx, "app3", RateLimitInfo{Limit: 5000, Remaining: 4950, Used: 50})
 
-	// app3 should be least used (0)
+	// app3 should be selected (lowest Used=50)
 	clientID, _ = s.GetLeastUsedApp(ctx)
 	if clientID != "app3" {
-		t.Errorf("clientID = %v, want app3 (least used)", clientID)
+		t.Errorf("clientID = %v, want app3 (lowest rate_limit.used)", clientID)
 	}
 
-	// Increment app3 twice (now 2)
-	s.IncrementUsage(ctx, "app3")
-	s.IncrementUsage(ctx, "app3")
+	// Update app3 to have higher used (300)
+	s.UpdateRateLimit(ctx, "app3", RateLimitInfo{Limit: 5000, Remaining: 4700, Used: 300})
 
-	// Now app2 should be least used (1 < 2 for app1 and app3)
+	// Now app2 should be selected (lowest Used=100)
 	clientID, _ = s.GetLeastUsedApp(ctx)
 	if clientID != "app2" {
-		t.Errorf("clientID = %v, want app2 (least used with count 1)", clientID)
+		t.Errorf("clientID = %v, want app2 (lowest rate_limit.used=100)", clientID)
 	}
 }
 
@@ -187,12 +178,11 @@ func TestMemoryStore_GetAllStats(t *testing.T) {
 		t.Errorf("len(stats) = %v, want 0", len(stats))
 	}
 
-	// Add apps
+	// Add apps with rate limits
 	s.RegisterApp(ctx, "app1")
 	s.RegisterApp(ctx, "app2")
-	s.IncrementUsage(ctx, "app1")
-	s.IncrementUsage(ctx, "app1")
-	s.IncrementUsage(ctx, "app2")
+	s.UpdateRateLimit(ctx, "app1", RateLimitInfo{Limit: 5000, Remaining: 4800, Used: 200})
+	s.UpdateRateLimit(ctx, "app2", RateLimitInfo{Limit: 5000, Remaining: 4900, Used: 100})
 
 	stats, err = s.GetAllStats(ctx)
 	if err != nil {
@@ -202,17 +192,17 @@ func TestMemoryStore_GetAllStats(t *testing.T) {
 		t.Errorf("len(stats) = %v, want 2", len(stats))
 	}
 
-	// Verify counts
-	statsMap := make(map[string]int64)
+	// Verify rate limits
+	statsMap := make(map[string]int)
 	for _, s := range stats {
-		statsMap[s.ClientID] = s.UsageCount
+		statsMap[s.ClientID] = s.RateLimit.Used
 	}
 
-	if statsMap["app1"] != 2 {
-		t.Errorf("app1 count = %v, want 2", statsMap["app1"])
+	if statsMap["app1"] != 200 {
+		t.Errorf("app1 RateLimit.Used = %v, want 200", statsMap["app1"])
 	}
-	if statsMap["app2"] != 1 {
-		t.Errorf("app2 count = %v, want 1", statsMap["app2"])
+	if statsMap["app2"] != 100 {
+		t.Errorf("app2 RateLimit.Used = %v, want 100", statsMap["app2"])
 	}
 }
 
@@ -224,34 +214,31 @@ func TestMemoryStore_Concurrent(t *testing.T) {
 	s.RegisterApp(ctx, "app1")
 	s.RegisterApp(ctx, "app2")
 
-	// Concurrent increments
+	// Concurrent rate limit updates
 	var wg sync.WaitGroup
 	numGoroutines := 100
-	incrementsPerGoroutine := 100
 
 	for i := 0; i < numGoroutines; i++ {
 		wg.Add(1)
-		go func() {
+		go func(i int) {
 			defer wg.Done()
-			for j := 0; j < incrementsPerGoroutine; j++ {
-				s.IncrementUsage(ctx, "app1")
-				s.IncrementUsage(ctx, "app2")
-			}
-		}()
+			// Update rate limits concurrently
+			s.UpdateRateLimit(ctx, "app1", RateLimitInfo{Limit: 5000, Remaining: 5000 - i, Used: i})
+			s.UpdateRateLimit(ctx, "app2", RateLimitInfo{Limit: 5000, Remaining: 5000 - i, Used: i})
+		}(i)
 	}
 
 	wg.Wait()
 
-	expectedCount := int64(numGoroutines * incrementsPerGoroutine)
-
-	stats1, _ := s.GetAppStats(ctx, "app1")
-	if stats1.UsageCount != expectedCount {
-		t.Errorf("app1 count = %v, want %v", stats1.UsageCount, expectedCount)
+	// Just verify no errors and stats can be retrieved
+	_, err := s.GetAppStats(ctx, "app1")
+	if err != nil {
+		t.Errorf("GetAppStats(app1) error = %v", err)
 	}
 
-	stats2, _ := s.GetAppStats(ctx, "app2")
-	if stats2.UsageCount != expectedCount {
-		t.Errorf("app2 count = %v, want %v", stats2.UsageCount, expectedCount)
+	_, err = s.GetAppStats(ctx, "app2")
+	if err != nil {
+		t.Errorf("GetAppStats(app2) error = %v", err)
 	}
 }
 
