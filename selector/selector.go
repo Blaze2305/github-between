@@ -6,12 +6,22 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/blaze2305/github_proxy/config"
 	"github.com/blaze2305/github_proxy/store"
 	"github.com/jferrl/go-githubauth"
 	"golang.org/x/oauth2"
 )
+
+// sharedTransport is a connection-pooled transport shared across all app clients.
+var sharedTransport = &http.Transport{
+	MaxIdleConns:        100,
+	MaxIdleConnsPerHost: 10,
+	IdleConnTimeout:     90 * time.Second,
+	DisableCompression:  false,
+	ForceAttemptHTTP2:   true,
+}
 
 // AppSelector manages multiple GitHub Apps and selects the least-used one for requests.
 type AppSelector struct {
@@ -62,7 +72,15 @@ func createAppEntry(ctx context.Context, appCfg config.AppConfig) (*AppEntry, er
 	}
 
 	installationTokenSource := githubauth.NewInstallationTokenSource(appCfg.InstallationID, appTokenSource)
-	httpClient := oauth2.NewClient(ctx, installationTokenSource)
+
+	// Create HTTP client with oauth2 transport using our shared connection-pooled transport as base
+	httpClient := &http.Client{
+		Transport: &oauth2.Transport{
+			Source: installationTokenSource,
+			Base:   sharedTransport,
+		},
+		Timeout: 30 * time.Second,
+	}
 
 	return &AppEntry{
 		Name:           appCfg.Name,
@@ -130,35 +148,79 @@ func (s *AppSelector) GetApp(clientID string) (*AppEntry, bool) {
 }
 
 // FetchInitialRateLimits fetches rate limit info for all apps by making a /rate_limit request.
-// This populates initial rate limit data on startup.
+// This populates initial rate limit data on startup and pre-warms connections in parallel.
 func (s *AppSelector) FetchInitialRateLimits(ctx context.Context, githubAPIBase string) error {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	apps := make(map[string]*AppEntry, len(s.apps))
+	for k, v := range s.apps {
+		apps[k] = v
+	}
+	s.mu.RUnlock()
 
-	for clientID, entry := range s.apps {
-		url := githubAPIBase + "/rate_limit"
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return fmt.Errorf("failed to create request for app %q: %w", entry.Name, err)
+	// Fetch rate limits in parallel to pre-warm all connections
+	type result struct {
+		clientID string
+		name     string
+		info     store.RateLimitInfo
+		err      error
+	}
+
+	results := make(chan result, len(apps))
+	var wg sync.WaitGroup
+
+	for clientID, entry := range apps {
+		wg.Add(1)
+		go func(clientID string, entry *AppEntry) {
+			defer wg.Done()
+
+			url := githubAPIBase + "/rate_limit"
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+			if err != nil {
+				results <- result{clientID: clientID, name: entry.Name, err: fmt.Errorf("failed to create request: %w", err)}
+				return
+			}
+
+			resp, err := entry.HTTPClient.Do(req)
+			if err != nil {
+				results <- result{clientID: clientID, name: entry.Name, err: fmt.Errorf("failed to fetch rate limit: %w", err)}
+				return
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != http.StatusOK {
+				results <- result{clientID: clientID, name: entry.Name, err: fmt.Errorf("rate limit request failed: status %d", resp.StatusCode)}
+				return
+			}
+
+			rateLimitInfo := store.ParseRateLimitHeaders(resp.Header)
+			results <- result{clientID: clientID, name: entry.Name, info: rateLimitInfo}
+		}(clientID, entry)
+	}
+
+	// Close results channel when all goroutines complete
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	// Collect results and update store
+	var firstErr error
+	for res := range results {
+		if res.err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("app %q: %w", res.name, res.err)
+			}
+			continue
 		}
 
-		resp, err := entry.HTTPClient.Do(req)
-		if err != nil {
-			return fmt.Errorf("failed to fetch rate limit for app %q: %w", entry.Name, err)
-		}
-		resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("rate limit request failed for app %q: status %d", entry.Name, resp.StatusCode)
-		}
-
-		rateLimitInfo := store.ParseRateLimitHeaders(resp.Header)
-		if err := s.store.UpdateRateLimit(ctx, clientID, rateLimitInfo); err != nil {
-			return fmt.Errorf("failed to update rate limit for app %q: %w", entry.Name, err)
+		if err := s.store.UpdateRateLimit(ctx, res.clientID, res.info); err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("failed to update rate limit for app %q: %w", res.name, err)
+			}
 		}
 	}
 
-	return nil
+	return firstErr
 }
 
 // Close closes the underlying store.
